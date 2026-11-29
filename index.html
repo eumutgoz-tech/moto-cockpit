@@ -75,7 +75,51 @@ $('login').onclick=login;
 async function exchange(code){const verifier=sessionStorage.getItem('sp_verifier');const body=new URLSearchParams({client_id:clientId,grant_type:'authorization_code',code,redirect_uri:redirect,code_verifier:verifier});const r=await fetch('https://accounts.spotify.com/api/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});const j=await r.json();if(!r.ok)throw Error(j.error_description||j.error||'Token alınamadı');storeTokens(j)}
 function storeTokens(j){token=j.access_token;refreshToken=j.refresh_token||refreshToken;expires=Date.now()+j.expires_in*1000;localStorage.setItem('sp_access',token);localStorage.setItem('sp_refresh',refreshToken);localStorage.setItem('sp_expires',expires)}
 async function refresh(){if(!refreshToken)throw Error('Oturum süresi doldu; Ayarlar bölümünden yeniden bağlan.');const r=await fetch('https://accounts.spotify.com/api/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:clientId,grant_type:'refresh_token',refresh_token:refreshToken})});const j=await r.json();if(!r.ok)throw Error(j.error_description||'Oturum yenilenemedi');storeTokens(j)}
-async function api(path,method='GET'){if(!token||Date.now()>expires-60000)await refresh();let r=await fetch('https://api.spotify.com/v1'+path,{method,headers:{Authorization:'Bearer '+token}});if(r.status===204)return null;if(r.status===401){await refresh();r=await fetch('https://api.spotify.com/v1'+path,{method,headers:{Authorization:'Bearer '+token}})}if(!r.ok){let j={};try{j=await r.json()}catch{}throw Error(j.error?.message||'Spotify API hatası ('+r.status+')')}const txt=await r.text();return txt?JSON.parse(txt):null}
+
+async function api(path, method = 'GET') {
+  if (!token || Date.now() > expires - 60000) {
+    await refresh();
+  }
+
+  const send = () => fetch(
+    'https://api.spotify.com/v1' + path,
+    {
+      method,
+      headers: {
+        Authorization: 'Bearer ' + token
+      }
+    }
+  );
+
+  let r = await send();
+
+  if (r.status === 401) {
+    await refresh();
+    r = await send();
+  }
+
+  const txt = await r.text();
+
+  if (!r.ok) {
+    let message = txt;
+    try {
+      const j = JSON.parse(txt);
+      message = j.error?.message || j.error_description || txt;
+    } catch (e) {}
+
+    throw Error('Spotify API (' + r.status + '): ' + message);
+  }
+
+  if (!txt.trim()) return null;
+
+  try {
+    return JSON.parse(txt);
+  } catch (e) {
+    console.warn('Spotify JSON olmayan yanıt:', txt);
+    return null;
+  }
+}
+
 function render(p){playState=p;if(!p||!p.item){$('song').textContent='Şu an çalan parça yok';$('artist').textContent='Spotify uygulamasında müzik başlat';$('cover').style.display='none';$('placeholder').style.display='block';$('bar').style.width='0';$('elapsed').textContent='0:00';$('duration').textContent='0:00';$('play').textContent='▶';return}const it=p.item;$('song').textContent=it.name;$('artist').textContent=(it.artists||[]).map(x=>x.name).join(', ');const img=it.album?.images?.[0]?.url;if(img){$('cover').src=img;$('cover').style.display='block';$('placeholder').style.display='none'}else{$('cover').style.display='none';$('placeholder').style.display='block'}$('play').textContent=p.is_playing?'Ⅱ':'▶';$('bar').style.width=(it.duration_ms?100*(p.progress_ms||0)/it.duration_ms:0)+'%';$('elapsed').textContent=fmt(p.progress_ms);$('duration').textContent=fmt(it.duration_ms)}
 async function update(){try{if(!token){status('Spotify bağlı değil · ⚙ ile bağlan');return}const p=await api('/me/player');render(p);status(p?.device?.name?'Bağlı · '+p.device.name:'Spotify bağlı · Spotify uygulamasında iPhone’u seç')}catch(e){status(e.message)}}
 async function command(path,method){try{if(!playState?.device?.id){await update();if(!playState?.device?.id)throw Error('Aktif Spotify cihazı bulunamadı. iPhone’da Spotify’dan bir şarkı başlatıp cihaz olarak Bu iPhone’u seç.');}const device='?device_id='+encodeURIComponent(playState.device.id);await api(path+device,method);setTimeout(update,700)}catch(e){alert(e.message)}}
